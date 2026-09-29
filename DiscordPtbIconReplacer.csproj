@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DiscordPtbIconReplacer</AssemblyName>
+    <RootNamespace>DiscordPtbIconReplacer</RootNamespace>
+    <Product>Discord PTB Icon Replacer</Product>
+    <Description>Replaces the icon resources embedded in Discord PTB.</Description>
+    <Copyright>Copyright (C) 2026 xeropresence</Copyright>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <!-- NETSDK1175: the SDK refuses to trim/AOT Windows Forms by default; verified working for this app on .NET 10. -->
+    <_SuppressWinFormsTrimError>true</_SuppressWinFormsTrimError>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\Icons\*.ico">
+      <LogicalName>DiscordPtbIconReplacer.Icons.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="THIRD-PARTY-NOTICES.txt">
+      <LogicalName>DiscordPtbIconReplacer.THIRD-PARTY-NOTICES.txt</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="LICENSE">
+      <LogicalName>DiscordPtbIconReplacer.LICENSE</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

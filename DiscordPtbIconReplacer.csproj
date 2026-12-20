@@ -13,6 +13,10 @@
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishAot>true</PublishAot>
+    <!-- Publish only the exe; symbols stay in obj/. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <!-- Publishing builds self-contained first; keep those ~200 runtime DLLs in obj/ instead of bin/. -->
+    <OutDir Condition="'$(_IsPublishing)' == 'true'">$(BaseIntermediateOutputPath)publish-build\$(Configuration)\</OutDir>
     <!-- NETSDK1175: the SDK refuses to trim/AOT Windows Forms by default; verified working for this app on .NET 10. -->
     <_SuppressWinFormsTrimError>true</_SuppressWinFormsTrimError>
   </PropertyGroup>

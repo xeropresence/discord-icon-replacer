@@ -52,20 +52,8 @@ internal static class DiscordPtbLocator
     }
     internal static IReadOnlyList<string> FindAppIconFiles(string executablePath)
     {
-        string target = Path.GetFullPath(executablePath);
-        if (!Path.GetFileName(target).Equals("DiscordPTB.exe", StringComparison.OrdinalIgnoreCase))
-        {
-            return [];
-        }
-
-        string? versionDirectory = Path.GetDirectoryName(target);
-        string? rootDirectory = versionDirectory is null
-            ? null
-            : Directory.GetParent(versionDirectory)?.FullName;
-        if (versionDirectory is null
-            || rootDirectory is null
-            || ParseVersion(Path.GetFileName(versionDirectory)) is null
-            || !Path.GetFileName(rootDirectory).Equals("DiscordPTB", StringComparison.OrdinalIgnoreCase))
+        string? rootDirectory = FindInstallRoot(executablePath);
+        if (rootDirectory is null)
         {
             return [];
         }
@@ -73,8 +61,22 @@ internal static class DiscordPtbLocator
         return
         [
             Path.Combine(rootDirectory, "app.ico"),
-            Path.Combine(versionDirectory, "app.ico")
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executablePath))!, "app.ico")
         ];
+    }
+
+    // The install-root DiscordPTB.exe launcher targeted by Discord's Start menu shortcut.
+    // Older Squirrel-only installs launch through Update.exe and have none.
+    internal static string? FindLauncher(string executablePath)
+    {
+        string? rootDirectory = FindInstallRoot(executablePath);
+        if (rootDirectory is null)
+        {
+            return null;
+        }
+
+        string launcher = Path.Combine(rootDirectory, "DiscordPTB.exe");
+        return File.Exists(launcher) ? launcher : null;
     }
     internal static IReadOnlyList<string> FindTrayIconFiles(string executablePath)
     {
@@ -112,6 +114,29 @@ internal static class DiscordPtbLocator
             .ToArray();
     }
 
+
+    private static string? FindInstallRoot(string executablePath)
+    {
+        string target = Path.GetFullPath(executablePath);
+        if (!Path.GetFileName(target).Equals("DiscordPTB.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string? versionDirectory = Path.GetDirectoryName(target);
+        string? rootDirectory = versionDirectory is null
+            ? null
+            : Directory.GetParent(versionDirectory)?.FullName;
+        if (versionDirectory is null
+            || rootDirectory is null
+            || ParseVersion(Path.GetFileName(versionDirectory)) is null
+            || !Path.GetFileName(rootDirectory).Equals("DiscordPTB", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return rootDirectory;
+    }
 
     private static Version? ParseVersion(string directoryName)
     {

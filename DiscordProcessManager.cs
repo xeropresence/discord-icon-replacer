@@ -101,6 +101,19 @@ internal static class DiscordProcessManager
         }
     }
 
+    // Starts Discord the way its Start menu shortcut does: through the install-root launcher,
+    // with the app-* directory as working directory.
+    internal static void Start(string executablePath)
+    {
+        string target = Path.GetFullPath(executablePath);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = DiscordPtbLocator.FindLauncher(target) ?? target,
+            WorkingDirectory = Path.GetDirectoryName(target),
+            UseShellExecute = true
+        })?.Dispose();
+    }
+
     private static List<Process> FindProcesses(string executablePath)
     {
         string target = Path.GetFullPath(executablePath);

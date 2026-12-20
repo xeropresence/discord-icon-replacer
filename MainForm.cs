@@ -49,7 +49,7 @@ internal sealed class MainForm : Form
     };
     private readonly CheckBox _updateDiscordIcons = new()
     {
-        Text = "Update executable, app.ico files, and all live tray states",
+        Text = "Also update the launcher, app.ico files, and all live tray states",
         Checked = true,
         AutoSize = true
     };
@@ -71,6 +71,12 @@ internal sealed class MainForm : Form
     private readonly Button _restoreButton = new()
     {
         Text = "Restore backups",
+        AutoSize = true,
+        Padding = new Padding(10, 4, 10, 4)
+    };
+    private readonly Button _killPatchRestartButton = new()
+    {
+        Text = "Kill, patch, and restart",
         AutoSize = true,
         Padding = new Padding(10, 4, 10, 4)
     };
@@ -108,6 +114,7 @@ internal sealed class MainForm : Form
         _killDiscordButton.Click += async (_, _) => await KillDiscordAsync();
         _replaceButton.Click += async (_, _) => await ReplaceIconAsync();
         _restoreButton.Click += async (_, _) => await RestoreBackupsAsync();
+        _killPatchRestartButton.Click += async (_, _) => await KillPatchRestartAsync();
         FormClosed += (_, _) => _galleryImages.Dispose();
 
         string? executable = DiscordPtbLocator.FindExecutable();
@@ -146,7 +153,7 @@ internal sealed class MainForm : Form
         });
         root.Controls.Add(new Label
         {
-            Text = "Updates DiscordPTB.exe, both app.ico files, and every Windows tray-state PNG used by Discord Desktop Core. Discord PTB must be stopped while files are changed.",
+            Text = "Updates DiscordPTB.exe, the launcher behind its Start menu shortcut, both app.ico files, and every Windows tray-state PNG used by Discord Desktop Core. Discord PTB must be stopped while files are changed.",
             AutoSize = true,
             MaximumSize = new Size(920, 0),
             ForeColor = SystemColors.GrayText,
@@ -255,6 +262,7 @@ internal sealed class MainForm : Form
             WrapContents = false,
             Dock = DockStyle.Right
         };
+        buttons.Controls.Add(_killPatchRestartButton);
         buttons.Controls.Add(_replaceButton);
         buttons.Controls.Add(_restoreButton);
         buttons.Controls.Add(_killDiscordButton);
@@ -430,18 +438,88 @@ internal sealed class MainForm : Form
             return;
         }
 
-        if (MessageBox.Show(
-                this,
-                "Force-close every Discord PTB process using the selected executable? Active calls and unsaved text may be interrupted.",
-                "Kill Discord PTB?",
-                MessageBoxButtons.OKCancel,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.OK)
+        SetBusy(true, "Stopping Discord PTB…");
+        try
+        {
+            await StopDiscordAsync(executable);
+        }
+        finally
+        {
+            SetBusy(false, _status.Text);
+        }
+    }
+
+    private async Task ReplaceIconAsync()
+    {
+        ReplacementRequest? request = PrepareReplacement(killPatchRestart: false);
+        if (request is null)
+        {
+            return;
+        }
+
+        SetBusy(true, "Rendering and replacing executable, app, and tray icons…");
+        try
+        {
+            if (await ApplyReplacementAsync(request))
+            {
+                MessageBox.Show(
+                    this,
+                    "Every Discord PTB icon was replaced. Start Discord PTB to load the new notification-tray images.",
+                    "Icons replaced",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+        finally
+        {
+            SetBusy(false, _status.Text);
+        }
+    }
+
+    private async Task KillPatchRestartAsync()
+    {
+        ReplacementRequest? request = PrepareReplacement(killPatchRestart: true);
+        if (request is null)
         {
             return;
         }
 
         SetBusy(true, "Stopping Discord PTB…");
+        try
+        {
+            if (!await StopDiscordAsync(request.Executable))
+            {
+                return;
+            }
+
+            _status.Text = "Rendering and replacing executable, app, and tray icons…";
+            if (!await ApplyReplacementAsync(request))
+            {
+                _status.Text += " Discord PTB was left stopped.";
+                return;
+            }
+
+            string replaced = _status.Text;
+            try
+            {
+                DiscordProcessManager.Start(request.Executable);
+                _status.Text = $"{replaced} Discord PTB started.";
+            }
+            catch (Exception exception)
+            {
+                ShowError($"The icons were replaced, but Discord PTB could not be started: {exception.Message}");
+                _status.Text = $"{replaced} Discord PTB could not be started.";
+            }
+        }
+        finally
+        {
+            SetBusy(false, _status.Text);
+        }
+    }
+
+    // Reports its own failures; true when no matching Discord PTB process remains.
+    private async Task<bool> StopDiscordAsync(string executable)
+    {
         try
         {
             ProcessTerminationResult result = await Task.Run(() =>
@@ -453,31 +531,31 @@ internal sealed class MainForm : Form
                     : $"\r\n\r\n{string.Join("\r\n", result.Failures)}";
                 ShowError($"{result.RemainingCount} Discord PTB processes could not be stopped.{details}");
                 _status.Text = "Discord PTB is still running.";
-                return;
+                return false;
             }
 
             _status.Text = result.FoundCount == 0
                 ? "Discord PTB was already stopped."
                 : $"Stopped {result.TerminatedCount} Discord PTB processes.";
+            return true;
         }
         catch (Exception exception)
         {
             ShowError(exception.Message);
             _status.Text = "Discord PTB could not be stopped.";
-        }
-        finally
-        {
-            SetBusy(false, _status.Text);
+            return false;
         }
     }
 
-    private async Task ReplaceIconAsync()
+    // Validates the inputs; Replace icon also asks for confirmation, Kill, patch, and restart never prompts.
+    // Null when the replacement must not run.
+    private ReplacementRequest? PrepareReplacement(bool killPatchRestart)
     {
         string executable = _executablePath.Text.Trim();
         if (!File.Exists(executable))
         {
             ShowError("Select an existing DiscordPTB.exe first.");
-            return;
+            return null;
         }
 
         IconFile icon;
@@ -488,34 +566,42 @@ internal sealed class MainForm : Form
         catch (Exception exception)
         {
             ShowError(exception.Message);
-            return;
+            return null;
         }
 
         bool updateDiscordIcons = _updateDiscordIcons.Checked;
         if (updateDiscordIcons && DiscordPtbLocator.FindAppIconFiles(executable).Count == 0)
         {
             ShowError("The selected executable is not inside a recognized Discord PTB app-* directory.");
-            return;
+            return null;
+        }
+
+        if (killPatchRestart)
+        {
+            return new ReplacementRequest(executable, icon, _createBackup.Checked, updateDiscordIcons);
         }
 
         if (DiscordProcessManager.IsRunning(executable))
         {
-            ShowError("Discord PTB is running. Use the Kill Discord PTB button, then replace the icon.");
-            return;
+            ShowError("Discord PTB is running. Use Kill Discord PTB first, or Kill, patch, and restart.");
+            return null;
         }
 
         int trayImageCount = updateDiscordIcons
             ? DiscordPtbLocator.FindTrayIconFiles(executable).Count
             : 0;
+        string launcherScope = updateDiscordIcons && DiscordPtbLocator.FindLauncher(executable) is not null
+            ? "the install-root DiscordPTB.exe launcher, "
+            : string.Empty;
         string scope = updateDiscordIcons
-            ? $"\r\n\r\nThis will also replace both app.ico files and {trayImageCount} runtime tray-state images."
+            ? $"\r\n\r\nThis will also replace {launcherScope}both app.ico files, and {trayImageCount} runtime tray-state images."
             : string.Empty;
         string backupText = _createBackup.Checked
             ? "\r\n\r\nOne original backup will be kept beside every changed file."
             : "\r\n\r\nNo permanent backups will be kept.";
         if (MessageBox.Show(
                 this,
-                "This modifies DiscordPTB.exe and invalidates its existing digital signature. Discord updates may require the replacement to be repeated."
+                "This modifies DiscordPTB.exe and invalidates the digital signature of every executable it changes. Discord updates may require the replacement to be repeated."
                     + scope
                     + backupText,
                 "Replace every Discord icon?",
@@ -523,38 +609,34 @@ internal sealed class MainForm : Form
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.OK)
         {
-            return;
+            return null;
         }
 
-        bool createBackup = _createBackup.Checked;
-        SetBusy(true, "Rendering and replacing executable, app, and tray icons…");
+        return new ReplacementRequest(executable, icon, _createBackup.Checked, updateDiscordIcons);
+    }
+
+    // Reports its own failures; true when every icon was replaced and verified.
+    private async Task<bool> ApplyReplacementAsync(ReplacementRequest request)
+    {
         try
         {
             DiscordIconReplacementResult result = await Task.Run(() =>
                 DiscordIconInstaller.Replace(
-                    executable,
-                    icon,
-                    createBackup,
-                    updateDiscordIcons));
+                    request.Executable,
+                    request.Icon,
+                    request.CreateBackup,
+                    request.UpdateDiscordIcons));
             _status.Text =
-                $"Replaced {result.Executable.ImageCount} embedded images, "
+                $"Replaced {result.Executables.Count} executables, "
                 + $"{result.AppIconPaths.Count} app.ico files, and "
                 + $"{result.TrayIconPaths.Count} runtime tray images.";
-            MessageBox.Show(
-                this,
-                "Every Discord PTB icon was replaced. Start Discord PTB to load the new notification-tray images.",
-                "Icons replaced",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            return true;
         }
         catch (Exception exception)
         {
             ShowError(exception.Message);
             _status.Text = "No unverified icon replacement was left in place.";
-        }
-        finally
-        {
-            SetBusy(false, _status.Text);
+            return false;
         }
     }
 
@@ -570,13 +652,13 @@ internal sealed class MainForm : Form
 
         if (DiscordProcessManager.IsRunning(executable))
         {
-            ShowError("Discord PTB is running. Use the Kill Discord PTB button before restoring backups.");
+            ShowError("Discord PTB is running. Use Kill Discord PTB before restoring backups.");
             return;
         }
 
         if (MessageBox.Show(
                 this,
-                $"Restore {backups.Total} available backups?\r\n\r\nExecutable: {backups.Executable}\r\napp.ico files: {backups.AppIcons}\r\nRuntime tray images: {backups.TrayImages}",
+                $"Restore {backups.Total} available backups?\r\n\r\nExecutables: {backups.Executables}\r\napp.ico files: {backups.AppIcons}\r\nRuntime tray images: {backups.TrayImages}",
                 "Restore original Discord icons?",
                 MessageBoxButtons.OKCancel,
                 MessageBoxIcon.Warning,
@@ -591,7 +673,7 @@ internal sealed class MainForm : Form
             DiscordIconRestoreResult restored = await Task.Run(() =>
                 DiscordIconInstaller.Restore(executable));
             _status.Text =
-                $"Restored the executable, {restored.AppIconFileCount} app.ico files, "
+                $"Restored {restored.ExecutablePaths.Count} executables, {restored.AppIconFileCount} app.ico files, "
                 + $"and {restored.TrayIconFileCount} runtime tray images.";
             MessageBox.Show(
                 this,
@@ -618,12 +700,14 @@ internal sealed class MainForm : Form
             return default;
         }
 
-        int executableBackup = File.Exists(PeIconEditor.GetBackupPath(executable)) ? 1 : 0;
+        string? launcher = DiscordPtbLocator.FindLauncher(executable);
+        int executables = (File.Exists(PeIconEditor.GetBackupPath(executable)) ? 1 : 0)
+            + (launcher is not null && File.Exists(PeIconEditor.GetBackupPath(launcher)) ? 1 : 0);
         int appIcons = DiscordPtbLocator.FindAppIconFiles(executable)
             .Count(path => File.Exists(PeIconEditor.GetBackupPath(path)));
         int trayImages = DiscordPtbLocator.FindTrayIconFiles(executable)
             .Count(path => File.Exists(PeIconEditor.GetBackupPath(path)));
-        return new BackupCounts(executableBackup, appIcons, trayImages);
+        return new BackupCounts(executables, appIcons, trayImages);
     }
 
     private void RefreshActions()
@@ -637,9 +721,11 @@ internal sealed class MainForm : Form
         bool executableExists = File.Exists(executable);
         bool iconSelected = (!_useCustomIcon && _iconGallery.SelectedItems.Count == 1)
             || (_useCustomIcon && File.Exists(_customIconPath.Text.Trim()));
-        _replaceButton.Enabled = executableExists && iconSelected;
-        _killDiscordButton.Enabled = executableExists
+        bool isDiscordPtb = executableExists
             && Path.GetFileName(executable).Equals("DiscordPTB.exe", StringComparison.OrdinalIgnoreCase);
+        _replaceButton.Enabled = executableExists && iconSelected;
+        _killDiscordButton.Enabled = isDiscordPtb;
+        _killPatchRestartButton.Enabled = isDiscordPtb && iconSelected;
         _restoreButton.Enabled = executableExists && GetBackupCounts(executable).Total > 0;
     }
 
@@ -656,6 +742,7 @@ internal sealed class MainForm : Form
         _browseCustomButton.Enabled = !busy;
         _sourceLink.Enabled = !busy;
         _killDiscordButton.Enabled = !busy;
+        _killPatchRestartButton.Enabled = !busy;
         _replaceButton.Enabled = !busy;
         _restoreButton.Enabled = !busy;
         _status.Text = status;
@@ -676,11 +763,17 @@ internal sealed class MainForm : Form
             MessageBoxIcon.Error);
     }
 
+    private sealed record ReplacementRequest(
+        string Executable,
+        IconFile Icon,
+        bool CreateBackup,
+        bool UpdateDiscordIcons);
+
     private readonly record struct BackupCounts(
-        int Executable,
+        int Executables,
         int AppIcons,
         int TrayImages)
     {
-        internal int Total => Executable + AppIcons + TrayImages;
+        internal int Total => Executables + AppIcons + TrayImages;
     }
 }

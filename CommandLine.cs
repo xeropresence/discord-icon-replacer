@@ -96,20 +96,26 @@ internal static class CommandLine
                     icon,
                     createBackup: args.Length == 3,
                     updateAppIcons);
-                Console.WriteLine(
-                    $"Replaced {result.Executable.ImageCount} icon images in {result.Executable.ExecutablePath}");
+                foreach (IconReplacementResult executable in result.Executables)
+                {
+                    Console.WriteLine(
+                        $"Replaced {executable.ImageCount} icon images in {executable.ExecutablePath}");
+                }
                 foreach (string appIconPath in result.AppIconPaths)
                 {
                     Console.WriteLine($"Updated Discord taskbar/tray icon: {appIconPath}");
                 }
                 Console.WriteLine(
                     $"Updated Discord runtime tray state images: {result.TrayIconPaths.Count}");
-                if (result.Executable.BackupPath is not null)
+                foreach (IconReplacementResult executable in result.Executables)
                 {
-                    Console.WriteLine(
-                        result.Executable.BackupCreated
-                            ? $"Backup created: {result.Executable.BackupPath}"
-                            : $"Existing backup preserved: {result.Executable.BackupPath}");
+                    if (executable.BackupPath is not null)
+                    {
+                        Console.WriteLine(
+                            executable.BackupCreated
+                                ? $"Backup created: {executable.BackupPath}"
+                                : $"Existing backup preserved: {executable.BackupPath}");
+                    }
                 }
 
                 return 0;
@@ -118,7 +124,10 @@ internal static class CommandLine
             if (command.Equals("--restore", StringComparison.OrdinalIgnoreCase) && args.Length == 2)
             {
                 DiscordIconRestoreResult restored = DiscordIconInstaller.Restore(args[1]);
-                Console.WriteLine($"Restored: {restored.ExecutablePath}");
+                foreach (string executablePath in restored.ExecutablePaths)
+                {
+                    Console.WriteLine($"Restored: {executablePath}");
+                }
                 Console.WriteLine($"Restored Discord app.ico files: {restored.AppIconFileCount}");
                 Console.WriteLine($"Restored Discord runtime tray images: {restored.TrayIconFileCount}");
                 return 0;

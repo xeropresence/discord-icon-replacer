@@ -37,13 +37,15 @@ internal static class DiscordIconInstaller
         IReadOnlyList<GeneratedTrayIcon> trayIcons = updateAppIcons
             ? DiscordTrayIconRenderer.Render(target, icon)
             : [];
+        string? launcherPath = updateAppIcons ? DiscordPtbLocator.FindLauncher(target) : null;
 
         string[] companionPaths =
         [
             .. appIconPaths,
             .. trayIcons.Select(trayIcon => trayIcon.Path)
         ];
-        string[] affectedPaths = [target, .. companionPaths];
+        string[] executablePaths = launcherPath is null ? [target] : [target, launcherPath];
+        string[] affectedPaths = [.. executablePaths, .. companionPaths];
         List<FileSnapshot> snapshots = CaptureSnapshots(affectedPaths);
         var newlyCreatedBackups = new List<string>();
         bool succeeded = false;
@@ -63,13 +65,18 @@ internal static class DiscordIconInstaller
                 }
             }
 
-            IconReplacementResult executableResult = PeIconEditor.ReplaceIcon(
-                target,
-                icon,
-                createBackup);
-            if (executableResult.BackupCreated && executableResult.BackupPath is not null)
+            var executableResults = new List<IconReplacementResult>(executablePaths.Length);
+            foreach (string path in executablePaths)
             {
-                newlyCreatedBackups.Add(executableResult.BackupPath);
+                IconReplacementResult executableResult = PeIconEditor.ReplaceIcon(
+                    path,
+                    icon,
+                    createBackup);
+                executableResults.Add(executableResult);
+                if (executableResult.BackupCreated && executableResult.BackupPath is not null)
+                {
+                    newlyCreatedBackups.Add(executableResult.BackupPath);
+                }
             }
 
             foreach (string appIconPath in appIconPaths)
@@ -95,7 +102,7 @@ internal static class DiscordIconInstaller
             NotifyShell();
             succeeded = true;
             return new DiscordIconReplacementResult(
-                executableResult,
+                executableResults,
                 appIconPaths.ToArray(),
                 trayIcons.Select(trayIcon => trayIcon.Path).ToArray());
         }
@@ -130,7 +137,9 @@ internal static class DiscordIconInstaller
         string target = Path.GetFullPath(executablePath);
         IReadOnlyList<string> appIconPaths = DiscordPtbLocator.FindAppIconFiles(target);
         IReadOnlyList<string> trayIconPaths = DiscordPtbLocator.FindTrayIconFiles(target);
-        string[] candidates = [target, .. appIconPaths, .. trayIconPaths];
+        string? launcherPath = DiscordPtbLocator.FindLauncher(target);
+        string[] executablePaths = launcherPath is null ? [target] : [target, launcherPath];
+        string[] candidates = [.. executablePaths, .. appIconPaths, .. trayIconPaths];
         string[] restoreTargets = candidates
             .Where(path => File.Exists(PeIconEditor.GetBackupPath(path)))
             .ToArray();
@@ -145,9 +154,9 @@ internal static class DiscordIconInstaller
         {
             foreach (string restoreTarget in restoreTargets)
             {
-                if (restoreTarget.Equals(target, StringComparison.OrdinalIgnoreCase))
+                if (executablePaths.Contains(restoreTarget, StringComparer.OrdinalIgnoreCase))
                 {
-                    _ = PeIconEditor.RestoreBackup(target);
+                    _ = PeIconEditor.RestoreBackup(restoreTarget);
                 }
                 else
                 {
@@ -158,14 +167,13 @@ internal static class DiscordIconInstaller
 
             NotifyShell();
             succeeded = true;
-            int appIconFileCount = restoreTargets.Count(path =>
-                appIconPaths.Contains(path, StringComparer.OrdinalIgnoreCase));
-            int trayIconFileCount = restoreTargets.Count(path =>
-                trayIconPaths.Contains(path, StringComparer.OrdinalIgnoreCase));
             return new DiscordIconRestoreResult(
-                target,
-                appIconFileCount,
-                trayIconFileCount);
+                restoreTargets.Where(path =>
+                    executablePaths.Contains(path, StringComparer.OrdinalIgnoreCase)).ToArray(),
+                restoreTargets.Count(path =>
+                    appIconPaths.Contains(path, StringComparer.OrdinalIgnoreCase)),
+                restoreTargets.Count(path =>
+                    trayIconPaths.Contains(path, StringComparer.OrdinalIgnoreCase)));
         }
         catch (Exception failure)
         {
@@ -360,12 +368,13 @@ internal static class DiscordIconInstaller
         bool Existed);
 }
 
+// Executables: the selected DiscordPTB.exe first, then the install-root launcher when present.
 internal sealed record DiscordIconReplacementResult(
-    IconReplacementResult Executable,
+    IReadOnlyList<IconReplacementResult> Executables,
     IReadOnlyList<string> AppIconPaths,
     IReadOnlyList<string> TrayIconPaths);
 
 internal readonly record struct DiscordIconRestoreResult(
-    string ExecutablePath,
+    IReadOnlyList<string> ExecutablePaths,
     int AppIconFileCount,
     int TrayIconFileCount);
